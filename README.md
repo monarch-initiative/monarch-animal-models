@@ -29,11 +29,68 @@ database, server, or curation surface in this repository.
   human gene with the same or a closely related disease, are linked as
   *counterpart candidates*, labeled with every rule that matched.
 
+- **What to curate next.** A generated [curation worklist](#curation-worklist)
+  of candidate MGI, ZFIN and RGD records for DisMech animal models, model genes
+  to ground in their own species, and database models no DisMech entry covers.
+
 The catalog JSON also carries **disease coverage rows** (not shown in the
 browser): one per DisMech disorder entry, plus each KG model disease with no
 exact DisMech entry, counting exact-disease models, KG models of subtypes, and
 KG models of close parents. They serve as curation worklists, for example
 DisMech entries with KG models but none curated in DisMech.
+
+## Curation worklist
+
+`dist/data/worklist.tsv` and `dist/data/worklist.json` are rebuilt on every
+build, and `worklist.html` is the view of them. They answer one question for
+DisMech: which model organism database record is this animal model, and what
+else is waiting to be curated.
+
+Four kinds of row, each asking for a different act:
+
+| Kind | What it asks |
+|---|---|
+| `CONFIRM_MODEL_MAPPING` | Read this DisMech model against this MGI genotype, ZFIN fish or RGD strain, and add the identifier to `model_mappings` if it is the same model |
+| `GROUND_MODEL_GENE` | Bind a model's gene in its own species instead of to the human `hgnc:` gene, or at all |
+| `CURATE_KG_MODEL` | A database record models a DisMech entry's own disease and no DisMech model of that entry corresponds to it |
+| `REVIEW_DISEASE_DISAGREEMENT` | One publication, two diseases with no MONDO path between them: DisMech's entry and the database's assertion |
+
+**A row is a lead, never evidence.** It pairs records by publication, gene,
+allele token and disease, and every one of those can hold for the wrong arm of
+an experiment. A curator reads both records before adding an identifier; that
+rule is DisMech's own, in its CLAUDE.md.
+
+A row's `status` says whether the link is already curated: `CONFIRMED` when
+DisMech `main` carries it, `PENDING_PR` when one of the open DisMech pull
+requests in [`config/pending_dismech_prs.json`](config/pending_dismech_prs.json)
+already adds it (so the same model is not curated twice), and `PROPOSED`
+otherwise. The file therefore shrinks by itself as DisMech pull requests merge.
+Refresh the pending list with `just refresh-pending` when the open pull
+requests change.
+
+### How candidates are found, and how well
+
+| Rule | Why it exists |
+|---|---|
+| `SAME_PAPER` | The record's own disease *or phenotype* annotations cite a paper the model cites. The phenotype route finds records MGI never gave a disease annotation |
+| `SAME_PAPER_VIA_ALLELE` | The paper reaches the record's *allele*, not the record: MGI leaves many genotypes unannotated |
+| `SAME_GENE`, `ENTRY_GENE`, `ONLY_MODEL_GENES` | The record carries the model's gene, or a causal gene of the entry (most DisMech mouse models name no gene at all). When the model's own text names one of the entry's genes, only that gene is swept |
+| `ALLELE_TOKEN` | An allele or transgene from the model's genotype text (`tm1Dor`, `em1Goz`, `Tg(Nes-cre)1Kln`) appears in the record's label. This is what separates same-paper siblings |
+| `MODELS_SAME_DISEASE`, `MODELS_SUBTYPE`, `MODELS_CLOSE_PARENT` | The record's own `model_of` assertion lands on the entry's disease or near it |
+
+Tiers A to E rank those combinations, strongest first. Disagreements -- a
+taxon mismatch, genes the model does not name, an apparent zygosity
+disagreement, an unrelated disease, another model of the same entry matching
+more specifically -- are reported next to the rules and never used to drop a
+row silently.
+
+The build measures the rules against the links DisMech has already curated
+(`stats.worklist.rule_measurement` in `worklist.json`, and the figures on the
+page): what share of those links the rules offer for the right model, how many
+candidate rows those models carry, and how often a record is offered under a
+model of an entry that a *different* model of the same entry actually maps.
+That last figure is the known hazard of a per-model menu and is published
+rather than hidden.
 
 ## Destination model
 
@@ -92,7 +149,10 @@ NAMO schema ──────────────────────�
                       build ──► dist/data/catalog.json   full reusable catalog
                                 dist/data/index.js       slim records for search and facets
                                 dist/data/details/*.js   full records, loaded on demand
-                                dist/index.html, assets/
+                                dist/data/worklist.json    curation worklist, full rows
+                                dist/data/worklist.tsv     the same rows, flat
+                                dist/data/worklist-index.js slim rows for worklist.html
+                                dist/index.html, worklist.html, assets/
 ```
 
 `build` refuses to run if any copied input no longer matches its checksum.

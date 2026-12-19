@@ -1378,6 +1378,28 @@ const provenance = catalog.provenance || {};
 const dismechRevision = String(provenance.dismech?.revision || "unknown");
 const namoRevision = String(provenance.namo?.revision || "unknown");
 const generated = catalog.generated_at ? new Date(catalog.generated_at) : null;
+// A scheduled rebuild that stops is invisible on a static site, and GitHub
+// disables a cron workflow after 60 days without repository activity -- which
+// is exactly what happened between 2026-12-02 and 2026-12-19. The page says so
+// itself rather than quietly serving old data.
+const STALE_AFTER_DAYS = 10;
+
+function reportStaleness(generatedAt) {
+  const built = new Date(generatedAt);
+  if (Number.isNaN(built.valueOf())) return;
+  const days = Math.floor((Date.now() - built.valueOf()) / 86400000);
+  if (days < STALE_AFTER_DAYS) return;
+  const banner = document.createElement("p");
+  banner.className = "stale-banner";
+  banner.setAttribute("role", "status");
+  banner.textContent =
+    `This data was built ${days} days ago, on ${built.toLocaleDateString()}. ` +
+    "The daily rebuild may have stopped; the sources have probably moved on.";
+  document.querySelector("main")?.prepend(banner);
+}
+
+reportStaleness(catalog.generated_at);
+
 $("#snapshot-summary").textContent = [
   generated && !Number.isNaN(generated.valueOf()) ? `Generated ${generated.toLocaleDateString()}` : "Generated snapshot",
   `DisMech ${dismechRevision === "unknown" ? "revision unknown" : dismechRevision.slice(0, 8)}`,

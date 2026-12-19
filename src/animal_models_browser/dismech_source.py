@@ -184,6 +184,14 @@ def context_metadata(
         "source_yaml_url": f"{repository}/blob/{revision}/{relative.as_posix()}",
         "page_url": f"{DISMECH_SITE}/{page_path}",
         "mondo": _disease_mondo(data) if source_kind == "Disorder" else None,
+        # The entry's own causal genes. A model's candidate records are swept
+        # from these when the model names no gene of its own, which is the
+        # common case: most DisMech mouse models carry no `genes`.
+        "causal_genes": strings(
+            canonical_curie(str(((item.get("gene_term") or {}).get("term") or {}).get("id") or ""))
+            for item in as_list(data.get("genetic"))
+            if isinstance(item, dict)
+        ),
         "synonyms": strings(data.get("synonyms") or []),
     }
 
@@ -604,6 +612,26 @@ def dismech_model_record(
     phenotypes = [
         t for t in (term(v, prefixes) for v in as_list(model.get("associated_phenotypes"))) if t
     ]
+    # Confirmed links to a model organism database record (#15395). These are
+    # curated assertions and are kept apart from the candidate rows this
+    # pipeline computes.
+    mappings = []
+    for mapping in as_list(model.get("model_mappings")):
+        if not isinstance(mapping, dict):
+            continue
+        mapped = term(mapping.get("term"), prefixes)
+        if not mapped or not mapped.get("id"):
+            continue
+        mappings.append(
+            {
+                "record_id": mapped["id"],
+                "record_label": mapped["label"],
+                "record_url": mapped.get("url"),
+                "predicate": mapping.get("mapping_predicate"),
+                "mapping_source": mapping.get("mapping_source"),
+                "mapping_justification": mapping.get("mapping_justification"),
+            }
+        )
     record.update(
         {
             "disease_associations": disease_associations,
@@ -611,6 +639,7 @@ def dismech_model_record(
             "associated_phenotypes": phenotypes,
             "publications": publications,
             "evidence": evidence,
+            "model_mappings": mappings,
         }
     )
     return record
