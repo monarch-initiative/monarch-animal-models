@@ -1,0 +1,142 @@
+{
+  "title": "Curation worklist",
+  "description": "What to curate next in DisMech, generated on every build from DisMech, the Monarch KG and ZFIN. Every row is a lead: read the DisMech model and the database record before adding an identifier. Rows already curated in DisMech are kept, marked Confirmed, so the list shows its own progress.",
+  "searchPlaceholder": "Search entries, models, genotypes, records, genes, diseases, papers",
+  "searchableFields": [
+    "dismech_entry_name",
+    "dismech_model",
+    "genotype_text",
+    "record_id",
+    "record_label",
+    "model_genes",
+    "human_genes",
+    "record_genes",
+    "record_diseases",
+    "model_publications",
+    "record_publications",
+    "note"
+  ],
+  "facets": [
+    {
+      "field": "kind",
+      "label": "What to do",
+      "type": "string",
+      "sortBy": "count"
+    },
+    {
+      "field": "status",
+      "label": "Curation status",
+      "type": "string",
+      "sortBy": "count"
+    },
+    {
+      "field": "tier",
+      "label": "Candidate tier",
+      "type": "string",
+      "sortBy": "alphabetical",
+      "missingLabel": "Not a candidate row"
+    },
+    {
+      "field": "species",
+      "label": "Species",
+      "type": "string",
+      "sortBy": "count",
+      "missingLabel": "Not reported"
+    },
+    {
+      "field": "record_source",
+      "label": "Database",
+      "type": "string",
+      "sortBy": "count",
+      "missingLabel": "No record"
+    },
+    {
+      "field": "rules",
+      "label": "What matched",
+      "type": "array",
+      "sortBy": "count",
+      "operator": "or",
+      "missingLabel": "Nothing matched"
+    },
+    {
+      "field": "conflicts",
+      "label": "What disagrees",
+      "type": "array",
+      "sortBy": "count",
+      "operator": "or",
+      "missingLabel": "Nothing disagrees"
+    },
+    {
+      "field": "dismech_entry_name",
+      "label": "DisMech entry",
+      "type": "string",
+      "sortBy": "alphabetical",
+      "finderOnly": true
+    },
+    {
+      "field": "record_diseases",
+      "label": "Record's disease",
+      "type": "array",
+      "sortBy": "alphabetical",
+      "operator": "or",
+      "missingLabel": "No disease assertion",
+      "finderOnly": true
+    }
+  ],
+  "displayFields": [
+    {
+      "field": "dismech_model",
+      "label": "DisMech model",
+      "type": "string"
+    },
+    {
+      "field": "dismech_entry_name",
+      "label": "Entry",
+      "type": "string"
+    },
+    {
+      "field": "species",
+      "label": "Species",
+      "type": "string"
+    },
+    {
+      "field": "record_label",
+      "label": "Candidate record",
+      "type": "string"
+    },
+    {
+      "field": "record_id",
+      "label": "Record id",
+      "type": "string"
+    },
+    {
+      "field": "shared_publications",
+      "label": "Shared paper",
+      "type": "array"
+    },
+    {
+      "field": "rules",
+      "label": "What matched",
+      "type": "array"
+    },
+    {
+      "field": "conflicts",
+      "label": "What disagrees",
+      "type": "array"
+    }
+  ],
+  "sortOptions": [
+    {
+      "value": "rank",
+      "label": "Rank"
+    },
+    {
+      "value": "entry",
+      "label": "DisMech entry"
+    },
+    {
+      "value": "fewest-candidates",
+      "label": "Fewest candidates first"
+    }
+  ]
+}

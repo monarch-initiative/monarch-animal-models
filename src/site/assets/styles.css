@@ -2219,3 +2219,21 @@ dialog::backdrop {
   color: var(--ink-faint);
   font-size: 0.82rem;
 }
+
+/* Genotype labels are long, unspaced and full of angle brackets; without this
+   they run past the edge of a card. */
+.card-metadata dd,
+.card-metadata dd a,
+.dialog-content .card-metadata dd {
+  overflow-wrap: anywhere;
+}
+
+.stale-banner {
+  margin: 0;
+  padding: 0.85rem 1.2rem;
+  color: #6b3b00;
+  font-weight: 600;
+  text-align: center;
+  background: #fff4e0;
+  border-bottom: 2px solid #e09b3d;
+}

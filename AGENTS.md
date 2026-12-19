@@ -14,6 +14,13 @@ records.
   deployment.
 - Keep DisMech and KG records separate. A counterpart is a candidate labeled
   with its matching rules, never an identity assertion.
+- The same holds for every worklist row: it names what matched and what
+  disagrees so a curator can decide. Never present one as a mapping, never
+  write one into DisMech from here, and never drop a conflicting row instead of
+  reporting the conflict.
+- `model_mappings` read out of DisMech are curated assertions. Keep them apart
+  from computed candidates, and keep the open pull requests' links
+  (`config/pending_dismech_prs.json`) apart from both: those are not merged.
 - Preserve explicit missing values. Do not infer species, categories, genes,
   or disease links beyond the documented rules in `normalize.py` and
   `matching.py`, and label every derived value with its `ValueBasis`.

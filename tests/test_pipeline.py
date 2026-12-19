@@ -105,6 +105,11 @@ KG_ROWS = {
             "in_taxon_label": "Mus musculus",
         },
     ],
+    "genotype_publications": [
+        {"genotype": "MGI:1", "publication": "PMID:1"},
+        {"genotype": "MGI:2", "publication": "PMID:2"},
+    ],
+    "allele_publications": [{"variant": "MGI:100", "publication": "PMID:1"}],
     "disease_closure": [
         {"child": "MONDO:0000002", "ancestor": "MONDO:0000001"},
         {"child": "MONDO:0000003", "ancestor": "MONDO:0000002"},

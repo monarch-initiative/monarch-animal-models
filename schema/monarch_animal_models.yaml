@@ -140,6 +140,14 @@ classes:
         range: EvidenceItem
         multivalued: true
         inlined_as_list: true
+      model_mappings:
+        range: ModelMapping
+        multivalued: true
+        inlined_as_list: true
+        description: >-
+          Links DisMech curators have confirmed from this model to a model
+          organism database record. Curated assertions, never computed here;
+          the computed leads are `WorklistRow` records.
       notes: {}
       source_record_url:
         range: uri
@@ -147,6 +155,101 @@ classes:
       source_yaml_url:
         range: uri
         description: Permalink to the DisMech YAML at the snapshot revision (DisMech records only).
+
+  ModelMapping:
+    description: >-
+      One DisMech `animal_models[].model_mappings` entry: the MGI genotype,
+      ZFIN fish or RGD strain a curator confirmed this model to be, and how the
+      granularity runs (DisMech `AnimalModelMapping`, dismech issue #15395).
+    attributes:
+      record_id:
+        description: The database record CURIE (MGI, ZFIN fish, RGD).
+        required: true
+      record_label: {}
+      record_url:
+        range: uri
+      predicate:
+        description: skos:exactMatch, narrowMatch, broadMatch or relatedMatch.
+      mapping_source:
+        description: What establishes the correspondence, e.g. the shared publication.
+      mapping_justification: {}
+
+  WorklistRow:
+    description: >-
+      One generated curation lead, published as `dist/data/worklist.json` and
+      `dist/data/worklist.tsv`. A row is never an assertion that two records
+      are the same model: it names what matched, what disagrees, and a tier, so
+      a curator can read both records and decide.
+    attributes:
+      id:
+        identifier: true
+      rank:
+        range: integer
+        required: true
+        description: Position in the generated ordering; 1 is the strongest row.
+      kind:
+        range: WorklistKind
+        required: true
+      status:
+        range: WorklistStatus
+        required: true
+      tier:
+        range: CandidateTier
+        description: Absent on rows that are not candidate records.
+      pull_requests:
+        multivalued: true
+        description: Open DisMech pull requests that already add this link.
+      dismech_entry: {}
+      dismech_entry_name: {}
+      dismech_entry_url:
+        range: uri
+      dismech_model: {}
+      dismech_model_id:
+        description: The `AnimalModel` id in this catalog, when the row is about one.
+      dismech_model_url:
+        range: uri
+      species: {}
+      genotype_text:
+        description: The model's genotype exactly as DisMech curated it.
+      model_genes:
+        multivalued: true
+      human_genes:
+        multivalued: true
+      model_publications:
+        multivalued: true
+      record_id:
+        description: The candidate database record, absent when no record matched.
+      record_url:
+        range: uri
+      record_source: {}
+      record_label: {}
+      record_background: {}
+      record_alleles:
+        multivalued: true
+      record_genes:
+        multivalued: true
+      record_diseases:
+        multivalued: true
+      record_disease_ids:
+        multivalued: true
+      record_publications:
+        multivalued: true
+      shared_publications:
+        multivalued: true
+      rules:
+        range: CandidateRule
+        multivalued: true
+        description: Every rule that matched.
+      conflicts:
+        range: CandidateConflict
+        multivalued: true
+        description: Every disagreement found, reported rather than used to drop the row.
+      candidates_for_this_model:
+        range: integer
+      note: {}
+      no_candidate_reason:
+        range: NoCandidateReason
+        description: Present only on a row that offers no record.
 
   Genotype:
     attributes:
@@ -475,6 +578,83 @@ enums:
       SAME_SPECIES: {}
       SAME_HUMAN_GENE:
         description: The DisMech human gene equals a KG-derived human ortholog of the model gene.
+
+  WorklistKind:
+    description: What a worklist row asks a curator to do.
+    permissible_values:
+      CONFIRM_MODEL_MAPPING:
+        description: Confirm (or reject) a candidate database record for a DisMech model.
+      GROUND_MODEL_GENE:
+        description: Bind a model's gene in its own species instead of to the human gene.
+      CURATE_KG_MODEL:
+        description: A database model of a DisMech entry's disease that DisMech has not curated.
+      REVIEW_DISEASE_DISAGREEMENT:
+        description: One publication curated to two diseases with no MONDO path between them.
+
+  WorklistStatus:
+    description: Whether the link a row names is already curated.
+    permissible_values:
+      PROPOSED:
+        description: Not curated anywhere yet.
+      PENDING_PR:
+        description: An open DisMech pull request already adds this link.
+      CONFIRMED:
+        description: DisMech already carries this link in `model_mappings`.
+
+  CandidateTier:
+    description: How much agreement a candidate row rests on.
+    permissible_values:
+      A:
+        description: Same publication, same gene, and the model's genotype names the allele.
+      B:
+        description: Same publication and gene.
+      C:
+        description: Same publication only.
+      D:
+        description: Allele token and gene, with no publication in common.
+      E:
+        description: Gene and disease, with no publication in common.
+
+  CandidateRule:
+    description: A rule that matched between a DisMech model and a candidate record.
+    permissible_values:
+      SAME_PAPER:
+        description: The record's own disease or phenotype annotations cite the model's paper.
+      SAME_PAPER_VIA_ALLELE:
+        description: An allele of the record cites the model's paper.
+      SAME_GENE: {}
+      ENTRY_GENE:
+        description: The record carries a causal gene of the DisMech entry.
+      ONLY_MODEL_GENES:
+        description: Every gene the record carries is one of the model's.
+      ALLELE_TOKEN:
+        description: An allele or transgene named in the model's genotype text.
+      MODELS_SAME_DISEASE: {}
+      MODELS_SUBTYPE: {}
+      MODELS_CLOSE_PARENT: {}
+      ORTHOLOG_FROM_KG:
+        description: A model organism gene the KG's orthology offers (grounding rows).
+
+  CandidateConflict:
+    description: A disagreement found between a DisMech model and a candidate record.
+    permissible_values:
+      TAXON_MISMATCH: {}
+      EXTRA_GENES:
+        description: The record carries genes the DisMech model does not name.
+      ZYGOSITY_DISAGREES: {}
+      DISEASE_UNRELATED: {}
+      NO_DISEASE_ASSERTION: {}
+      NO_SHARED_PUBLICATION: {}
+      BETTER_MATCH_IN_ENTRY:
+        description: Another model of the same entry matches this record more specifically.
+
+  NoCandidateReason:
+    description: Why a DisMech model has no candidate record at all.
+    permissible_values:
+      SPECIES_HAS_NO_MOD: {}
+      SPECIES_NOT_NORMALIZED: {}
+      NO_GENE_AND_NO_PAPER: {}
+      NO_RECORD_MATCHED: {}
 
   CoverageCategory:
     permissible_values:

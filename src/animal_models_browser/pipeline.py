@@ -25,6 +25,13 @@ from .common import (
 )
 from .dismech_source import SCHEMA_PATH, dismech_records, verify_snapshot
 from .kg_source import KGSlice, kg_model_records
+from .candidates import (
+    CONFLICT_LABELS,
+    KIND_LABELS,
+    RULE_LABELS,
+    STATUS_LABELS,
+    TIER_LABELS,
+)
 from .matching import (
     CLOSE_PARENT_MAX_DESCENDANTS,
     PRECISION_LABELS,
@@ -33,6 +40,13 @@ from .matching import (
     find_counterparts,
 )
 from .normalize import CATEGORY_LABELS
+from .worklist import (
+    GROUNDING_RULE_LABELS,
+    KIND_ORDER,
+    TSV_COLUMNS,
+    build_worklist,
+    worklist_tsv,
+)
 from .zfin_source import ZfinComponents, release_date
 
 SOURCE_LABELS = {"DISMECH": "DisMech", "MGI": "MGI", "ZFIN": "ZFIN", "RGD": "RGD"}
@@ -251,7 +265,31 @@ def build_site(
             {a["disease"]["id"] for m in models for a in m.get("disease_associations") or []}
         ),
     }
+    pending_path = _source_root() / "config/pending_dismech_prs.json"
+    pending = load_json(pending_path) if pending_path.is_file() else {"mappings": []}
+    worklist = build_worklist(
+        dismech_models, kg_models, contexts, diseases, kg, pending, zfin=zfin
+    )
+    rows = worklist["rows"]
+    stats["worklist"] = {
+        "row_count": len(rows),
+        "counts_by_kind": {
+            kind: sum(1 for row in rows if row["kind"] == kind) for kind in KIND_ORDER
+        },
+        "counts_by_status": dict(sorted(Counter(row["status"] for row in rows).items())),
+        "counts_by_tier": dict(
+            sorted(Counter(row["tier"] for row in rows if row.get("tier")).items())
+        ),
+        "models_with_candidates": len(
+            {row["dismech_model_id"] for row in rows if row["kind"] == "CONFIRM_MODEL_MAPPING" and row["record_id"]}
+        ),
+        "pending_pull_requests": [pull["number"] for pull in pending.get("pull_requests") or []],
+        "pending_mapping_count": len(pending.get("mappings") or []),
+        "rule_measurement": worklist["metrics"],
+    }
+
     model_schema = load_json(_source_root() / "config/models.browser.json")
+    worklist_schema = load_json(_source_root() / "config/worklist.browser.json")
     catalog = {
         "schema_version": 1,
         "generated_at": dismech_provenance["copied_at"],
@@ -274,7 +312,7 @@ def build_site(
             "namo": {**namo["metadata"], "class": namo["curie"], "docs_url": namo["docs_url"]},
             "warnings": warnings,
         },
-        "schemas": {"models": model_schema},
+        "schemas": {"models": model_schema, "worklist": worklist_schema},
         "models": models,
         "diseases": diseases,
         "counterparts": counterparts,
@@ -290,7 +328,23 @@ def build_site(
     data = output / "data"
     write_json(data / "catalog.json", catalog, compact=True)
     write_json(data / "provenance.json", catalog["provenance"])
+    # The worklist is published on its own stable addresses, not inside the
+    # catalog: it is the file a curator downloads, and the catalog is large.
+    write_json(
+        data / "worklist.json",
+        {
+            "schema_version": 1,
+            "generated_at": catalog["generated_at"],
+            "provenance": catalog["provenance"],
+            "stats": stats["worklist"],
+            "kinds": KIND_LABELS,
+            "rows": rows,
+        },
+        compact=True,
+    )
+    (data / "worklist.tsv").write_text(worklist_tsv(rows), encoding="utf-8")
     _write_browser_data(catalog, data)
+    _write_worklist_index(catalog, rows, stats["worklist"], data)
     return catalog
 
 
@@ -374,7 +428,155 @@ def _write_browser_data(catalog: dict[str, Any], data: Path) -> None:
         )
 
 
+WORKLIST_INDEX_EXTRAS = [
+    "id",
+    "rank",
+    "kind",
+    "status",
+    "tier",
+    "dismech_entry",
+    "dismech_entry_url",
+    "dismech_model_url",
+    "record_url",
+    "record_alleles",
+    "record_background",
+    "pull_requests",
+    "note",
+]
+# The index stores codes and the view expands them from this legend; the labels
+# are long and repeat on nearly every row.
+WORKLIST_INDEX_DROPPED = (
+    "kind_label",
+    "status_label",
+    "tier_label",
+    "rule_labels",
+    "conflict_labels",
+    "record_disease_ids",
+)
+
+
+# Long list fields are cut in the browser index; the published JSON and TSV
+# carry them in full, and the view links to both.
+WORKLIST_INDEX_CAPS = {
+    "model_publications": 3,
+    "record_publications": 3,
+    "record_alleles": 3,
+    "record_genes": 4,
+    "record_diseases": 3,
+    "record_disease_ids": 3,
+    "model_genes": 4,
+    "human_genes": 4,
+    "shared_publications": 3,
+}
+WORKLIST_INDEX_NOTE_LIMIT = 180
+
+
+def _slim_worklist_row(row: dict[str, Any], fields: list[str]) -> dict[str, Any]:
+    slim = {
+        field: row.get(field)
+        for field in fields
+        if field in row and field not in WORKLIST_INDEX_DROPPED
+    }
+    for field, cap in WORKLIST_INDEX_CAPS.items():
+        value = slim.get(field)
+        if isinstance(value, list) and len(value) > cap:
+            slim[field] = value[:cap]
+    note = slim.get("note")
+    if isinstance(note, str) and len(note) > WORKLIST_INDEX_NOTE_LIMIT:
+        slim["note"] = note[: WORKLIST_INDEX_NOTE_LIMIT - 1].rstrip() + "\u2026"
+    return slim
+
+
+def _write_worklist_index(catalog: dict[str, Any], rows, stats, data: Path) -> None:
+    """Slim rows for the worklist view; the full rows stay in worklist.json."""
+    schema = catalog["schemas"]["worklist"]
+    fields = list(dict.fromkeys(WORKLIST_INDEX_EXTRAS + _index_fields(schema)))
+    index = {
+        "schema_version": 1,
+        "generated_at": catalog["generated_at"],
+        "provenance": catalog["provenance"],
+        "stats": {
+            **stats,
+            "rule_measurement": {
+                key: value
+                for key, value in (stats.get("rule_measurement") or {}).items()
+                if key != "missed_examples"
+            },
+        },
+        "schemas": {"worklist": schema},
+        "legend": {
+            "kind": KIND_LABELS,
+            "status": STATUS_LABELS,
+            "tier": TIER_LABELS,
+            "rules": {**RULE_LABELS, **GROUNDING_RULE_LABELS},
+            "conflicts": CONFLICT_LABELS,
+        },
+        "rows": [_slim_worklist_row(row, fields) for row in rows],
+    }
+    (data / "worklist-index.js").write_text(
+        f"window.ANIMAL_MODELS_WORKLIST={_compact(index)};\n", encoding="utf-8"
+    )
+
+
 # --- validation ---
+
+WORKLIST_STATUSES = set(STATUS_LABELS)
+
+
+def _validate_worklist(worklist: dict[str, Any], catalog: dict[str, Any], site: Path) -> None:
+    """Fail closed on a worklist row that points at nothing, or claims too much."""
+    rows = worklist["rows"]
+    _check(bool(rows), "Worklist has no rows")
+    by_id = {model["id"]: model for model in catalog["models"]}
+    curated: dict[str, set[str]] = {
+        model["id"]: {m["record_id"] for m in model.get("model_mappings") or []}
+        for model in catalog["models"]
+        if model.get("model_mappings")
+    }
+    ids = [row["id"] for row in rows]
+    _check(len(ids) == len(set(ids)), "Worklist rows have duplicate ids")
+    ranks = [row["rank"] for row in rows]
+    _check(ranks == sorted(ranks), "Worklist rows are not in rank order")
+    for row in rows:
+        where = row["id"]
+        _check(row["kind"] in KIND_LABELS, f"Worklist row has an unknown kind: {where}")
+        _check(row["status"] in WORKLIST_STATUSES, f"Worklist row has an unknown status: {where}")
+        _check(
+            row["tier"] is None or row["tier"] in TIER_LABELS,
+            f"Worklist row has an unknown tier: {where}",
+        )
+        model_id = row.get("dismech_model_id")
+        if model_id is not None:
+            _check(model_id in by_id, f"Worklist row names an unknown DisMech model: {where}")
+            _check(
+                by_id[model_id]["source"] == "DISMECH",
+                f"Worklist row's model is not a DisMech record: {where}",
+            )
+        # A row may only claim CONFIRMED when DisMech itself carries that link.
+        if row["status"] == "CONFIRMED":
+            _check(
+                row["record_id"] in curated.get(model_id or "", set()),
+                f"Worklist row claims a mapping DisMech does not carry: {where}",
+            )
+        if row["status"] == "PENDING_PR":
+            _check(bool(row["pull_requests"]), f"Pending row names no pull request: {where}")
+        _check(
+            set(row["shared_publications"]) <= set(row["model_publications"]),
+            f"Worklist row shares a publication its model does not cite: {where}",
+        )
+        _check(
+            len(row["rule_labels"]) == len(row["rules"])
+            and len(row["conflict_labels"]) == len(row["conflicts"]),
+            f"Worklist row's labels disagree with its rules: {where}",
+        )
+    index_text = (site / "data/worklist-index.js").read_text(encoding="utf-8")
+    _check(
+        index_text.startswith("window.ANIMAL_MODELS_WORKLIST="),
+        "Worklist index is not the expected assignment",
+    )
+    header = (site / "data/worklist.tsv").read_text(encoding="utf-8").split("\n", 1)[0]
+    _check(header.split("\t") == list(TSV_COLUMNS), "Worklist TSV header disagrees with the schema")
+    _validate_browser_schema("worklist", catalog["schemas"]["worklist"], rows)
 
 MODEL_SOURCES = set(SOURCE_LABELS)
 COMPONENT_SOURCES = {"DisMech", "Monarch KG", "ZFIN fish components"}
@@ -414,11 +616,16 @@ def validate_site(site: Path) -> dict[str, Any]:
     site = site.expanduser().resolve()
     for path in (
         "index.html",
+        "worklist.html",
         "assets/app.js",
         "assets/core.js",
+        "assets/worklist.js",
         "assets/styles.css",
         "data/catalog.json",
         "data/index.js",
+        "data/worklist.json",
+        "data/worklist.tsv",
+        "data/worklist-index.js",
     ):
         _check((site / path).is_file(), f"Generated site is missing {path}")
     catalog = load_json(site / "data/catalog.json")
@@ -576,6 +783,8 @@ def validate_site(site: Path) -> dict[str, Any]:
         )
 
     _validate_browser_schema("models", catalog["schemas"]["models"], models)
+    worklist = load_json(site / "data/worklist.json")
+    _validate_worklist(worklist, catalog, site)
 
     stats = catalog["stats"]
     _check(stats["model_count"] == len(models), "model_count disagrees")
@@ -585,4 +794,8 @@ def validate_site(site: Path) -> dict[str, Any]:
         stats["dismech_model_count"] + stats["kg_model_count"] == len(models),
         "Per-source model counts disagree",
     )
-    return {"model_count": len(models), "disease_count": len(diseases)}
+    return {
+        "model_count": len(models),
+        "disease_count": len(diseases),
+        "worklist_row_count": len(worklist["rows"]),
+    }

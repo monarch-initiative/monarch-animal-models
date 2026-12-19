@@ -19,6 +19,10 @@ kg-slice:
 zfin-sync:
     PYTHONPATH=src {{run}} zfin-sync --output .cache/zfin
 
+# Refresh the open-PR mapping cache the worklist reads (needs a DisMech checkout and gh)
+refresh-pending:
+    uv run python scripts/refresh_pending_dismech_prs.py --dismech-root "{{dismech_root}}"
+
 build-site:
     PYTHONPATH=src {{run}} build --dismech .cache/dismech --kg .cache/kg --zfin .cache/zfin --namo-schema "{{namo_root}}/src/namo/schema/namo.yaml" --output dist
 

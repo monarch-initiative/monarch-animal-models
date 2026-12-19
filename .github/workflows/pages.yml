@@ -7,6 +7,17 @@ on:
   workflow_dispatch:
   schedule:
     # Rebuild from upstream sources even when this repository has not changed.
+    #
+    # GitHub disables a scheduled workflow after 60 days without repository
+    # activity, and this repository is generated from elsewhere, so it can go
+    # quiet for exactly that long: the schedule stopped after 2026-12-02 and had
+    # to be re-enabled by hand on 2026-12-19. Two things guard against a silent
+    # repeat. The site says its own age -- `reportStaleness` in assets/app.js
+    # and assets/worklist.js shows a banner once the data is more than 10 days
+    # old, so a reader sees it before trusting the numbers. And any commit,
+    # issue or pull request here resets the 60-day clock. A workflow that
+    # commits on a schedule to reset it by itself would need `contents: write`
+    # on GITHUB_TOKEN; that is a repository setting, so it is not done here.
     - cron: "37 09 * * *"
 
 permissions:

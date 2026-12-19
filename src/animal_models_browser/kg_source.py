@@ -45,6 +45,10 @@ ORTHOLOG_TAXA = (
     "NCBITaxon:9823",  # pig
 )
 
+# The Alliance members whose whole-organism records `model_mappings` can name.
+MOD_PREFIXES = ("MGI", "ZFIN", "RGD")
+_MOD_PREFIX_SQL = ", ".join(f"'{prefix}'" for prefix in MOD_PREFIXES)
+
 _TAXA_SQL = ", ".join(f"'{taxon}'" for taxon in ORTHOLOG_TAXA)
 
 # Each query writes one TSV. Array columns are joined with "|".
@@ -60,34 +64,62 @@ SLICE_QUERIES: dict[str, str] = {
           and e.primary_knowledge_source in ('infores:mgi', 'infores:zfin', 'infores:rgd')
         order by 1, 2, 4
     """,
-    "genotypes": """
+    # Every Alliance member whole-organism record, not only those carrying a
+    # `model_of` edge: a genotype with no disease assertion of its own is still
+    # a candidate for a DisMech model (epic #15394), and about a third of the
+    # records curators confirmed were of exactly that kind.
+    "genotypes": f"""
         select n.id, n.name, n.in_taxon, n.in_taxon_label
         from kg.nodes n
-        where n.id in (select subject from kg.edges where predicate = 'biolink:model_of')
+        where n.category = 'biolink:Genotype'
+          and regexp_extract(n.id, '^([^:]+):', 1) in ({_MOD_PREFIX_SQL})
         order by 1
     """,
-    "genotype_variants": """
+    "genotype_variants": f"""
         select distinct e.subject as genotype, e.object as variant, v.name as variant_label
         from kg.edges e join kg.nodes v on v.id = e.object
+        join kg.nodes g on g.id = e.subject
         where e.predicate = 'biolink:has_sequence_variant'
-          and e.subject in (select subject from kg.edges where predicate = 'biolink:model_of')
+          and g.category = 'biolink:Genotype'
+          and regexp_extract(e.subject, '^([^:]+):', 1) in ({_MOD_PREFIX_SQL})
         order by 1, 2
     """,
-    "variant_genes": """
+    "variant_genes": f"""
         select distinct e.subject as variant, e.object as gene
         from kg.edges e
         where e.predicate = 'biolink:is_sequence_variant_of'
-          and e.subject in (
-            select object from kg.edges
-            where predicate = 'biolink:has_sequence_variant'
-              and subject in (select subject from kg.edges where predicate = 'biolink:model_of'))
+          and regexp_extract(e.subject, '^([^:]+):', 1) in ({_MOD_PREFIX_SQL})
         order by 1, 2
     """,
-    "genotype_genes": """
+    "genotype_genes": f"""
         select distinct e.subject as genotype, e.object as gene
         from kg.edges e join kg.nodes g on g.id = e.object
+        join kg.nodes s on s.id = e.subject
         where e.predicate = 'biolink:related_to' and g.category = 'biolink:Gene'
-          and e.subject in (select subject from kg.edges where predicate = 'biolink:model_of')
+          and s.category = 'biolink:Genotype'
+          and regexp_extract(e.subject, '^([^:]+):', 1) in ({_MOD_PREFIX_SQL})
+        order by 1, 2
+    """,
+    # Publications, for the candidate rules. A record reaches a paper three
+    # ways: its own disease assertion, its phenotype annotations (the route
+    # that finds records with no disease annotation at all), and -- for a
+    # genotype MGI never annotated -- the publications of its alleles.
+    "genotype_publications": f"""
+        select distinct e.subject as genotype, unnest(e.publications) as publication
+        from kg.edges e join kg.nodes g on g.id = e.subject
+        where e.predicate in ('biolink:model_of', 'biolink:has_phenotype')
+          and g.category = 'biolink:Genotype'
+          and regexp_extract(e.subject, '^([^:]+):', 1) in ({_MOD_PREFIX_SQL})
+          and e.publications is not null
+        order by 1, 2
+    """,
+    "allele_publications": f"""
+        select distinct e.subject as variant, unnest(e.publications) as publication
+        from kg.edges e join kg.nodes v on v.id = e.subject
+        where e.predicate = 'biolink:has_phenotype'
+          and v.category = 'biolink:SequenceVariant'
+          and regexp_extract(e.subject, '^([^:]+):', 1) in ({_MOD_PREFIX_SQL})
+          and e.publications is not null
         order by 1, 2
     """,
     "orthologs": f"""
@@ -234,6 +266,29 @@ class KGSlice:
         self.direct_genes_by_genotype: dict[str, list[str]] = defaultdict(list)
         for row in load("genotype_genes"):
             self.direct_genes_by_genotype[row["genotype"]].append(row["gene"])
+
+        self.publications_by_genotype: dict[str, set[str]] = defaultdict(set)
+        self.genotypes_by_publication: dict[str, set[str]] = defaultdict(set)
+        for row in load("genotype_publications"):
+            self.publications_by_genotype[row["genotype"]].add(row["publication"])
+            self.genotypes_by_publication[row["publication"]].add(row["genotype"])
+        self.publications_by_allele: dict[str, set[str]] = defaultdict(set)
+        self.alleles_by_publication: dict[str, set[str]] = defaultdict(set)
+        for row in load("allele_publications"):
+            self.publications_by_allele[row["variant"]].add(row["publication"])
+            self.alleles_by_publication[row["publication"]].add(row["variant"])
+        self.genotypes_by_allele: dict[str, set[str]] = defaultdict(set)
+        for genotype, variants in self.variants_by_genotype.items():
+            for variant in variants:
+                self.genotypes_by_allele[variant["variant"]].add(genotype)
+        self.genotypes_by_gene: dict[str, set[str]] = defaultdict(set)
+        for genotype, variants in self.variants_by_genotype.items():
+            for variant in variants:
+                for gene in self.genes_by_variant.get(variant["variant"], ()):
+                    self.genotypes_by_gene[gene].add(genotype)
+        for genotype, genes in self.direct_genes_by_genotype.items():
+            for gene in genes:
+                self.genotypes_by_gene[gene].add(genotype)
 
         self.orthologs_by_model: dict[str, list[dict[str, str]]] = defaultdict(list)
         self.orthologs_by_human: dict[str, list[dict[str, str]]] = defaultdict(list)
